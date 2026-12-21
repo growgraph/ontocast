@@ -320,7 +320,7 @@ Screening then withholds what a pass may not destroy:
 | A `REMOVE` may not empty a subject | Removing the last statement about a node deletes the node |
 | A `REPLACE` may not write about a different subject than it deletes | That is a rename: it orphans the old node and leaves the new one bare. `FACTS_CRITIC_ALLOW_SUBJECT_RENAME` opts in (facts only) |
 | A blank-node structure is deleted whole or not at all, at any depth | A partial delete leaves a stub; a structure another subject still points at stays |
-| A value is addressed through its carrier | A structured value is a blank node, so a fix names the statement that carries it, never the value as a subject |
+| A value is addressed by the label it was shown under | A structured value is a blank node: a fix that names it by its listed label (`_:b1`) means that node, within the critique it was listed for. A label the listing never showed is a new node |
 
 The surviving fixes are applied **one at a time**, each judged against the graph
 the previous kept fix left. A fix is rolled back on its own when it:
