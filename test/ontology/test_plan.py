@@ -457,3 +457,137 @@ def test_a_parent_at_the_top_of_a_hierarchy_counts_as_generic():
     # A class of values from a fixed list belongs under skos:Concept.
     assert not has_generic_parent(URIRef(f"{home}Status"), [graph])
     assert not has_generic_parent(URIRef(f"{home}Orphan"), [graph])
+
+
+QUDT_VALUE = "http://qudt.org/schema/qudt/QuantityValue"
+
+
+def _quantity_plan(value_class: str | None, **delta_v):
+    report = OntologyPlanReport(
+        proposals=[
+            _proposal(label="maneuver", local_name="Maneuver"),
+            _proposal(
+                kind="datatype_property",
+                label="delta-v",
+                local_name="deltaV",
+                domain="Maneuver",
+                range="xsd:decimal",
+                **delta_v,
+            ),
+            _proposal(
+                kind="datatype_property",
+                label="burn count",
+                local_name="burnCount",
+                domain="Maneuver",
+                range="xsd:integer",
+                unit="",
+            ),
+        ]
+    )
+    return check_plan(
+        report,
+        home=HOME,
+        catalog_index=_catalog(),
+        prefixes={**PREFIXES, "xsd": str(XSD)},
+        max_terms=10,
+        quantity_value_class=value_class,
+    )
+
+
+def test_a_numeric_property_with_a_unit_is_planned_over_quantity_values():
+    plan = _quantity_plan(QUDT_VALUE, unit="feet per second")
+    terms = {term.local_name: term for term in plan.terms}
+
+    assert terms["deltaV"].kind == "object_property"
+    assert terms["deltaV"].range_iri == QUDT_VALUE
+    assert terms["deltaV"].domain_iri == f"{HOME.namespace}Maneuver"
+    # A pure number keeps its datatype.
+    assert terms["burnCount"].kind == "datatype_property"
+    assert terms["burnCount"].range_iri == str(XSD.integer)
+    assert plan.quantity_properties == 1
+
+
+@pytest.mark.parametrize(
+    ("value_class", "unit"), [(QUDT_VALUE, None), (None, "feet per second")]
+)
+def test_without_a_unit_or_a_value_class_the_datatype_stays(value_class, unit):
+    plan = _quantity_plan(value_class, unit=unit)
+    terms = {term.local_name: term for term in plan.terms}
+
+    assert terms["deltaV"].kind == "datatype_property"
+    assert terms["deltaV"].range_iri == str(XSD.decimal)
+    assert plan.quantity_properties == 0
+
+
+def test_the_plan_retypes_a_rendered_datatype_property_it_planned_over_values():
+    from ontocast.tool.ontology_validation.plan import apply_plan_axioms
+
+    plan = _quantity_plan(QUDT_VALUE, unit="feet per second")
+    graph = RDFGraph()
+    maneuver = URIRef(f"{HOME.namespace}Maneuver")
+    delta_v = URIRef(f"{HOME.namespace}deltaV")
+    graph.add((maneuver, RDF.type, OWL.Class))
+    graph.add((delta_v, RDF.type, OWL.DatatypeProperty))
+    graph.add((delta_v, RDFS.range, XSD.decimal))
+    minted = {str(maneuver): "class", str(delta_v): "property"}
+
+    apply_plan_axioms([graph], plan, minted)
+
+    assert set(graph.objects(delta_v, RDF.type)) == {OWL.ObjectProperty}
+    assert set(graph.objects(delta_v, RDFS.range)) == set()
+    assert URIRef(QUDT_VALUE) in set(graph.objects(delta_v, None))
+
+
+@pytest.mark.parametrize(
+    ("range_", "datatype"),
+    [
+        ("xsd:dateTime", XSD.dateTime),
+        ("schema:Text", XSD.string),
+        ("http://schema.org/Date", XSD.date),
+    ],
+)
+def test_a_property_planned_over_a_datatype_is_a_datatype_property(range_, datatype):
+    report = OntologyPlanReport(
+        proposals=[
+            _proposal(kind="class", label="Record", local_name="Record"),
+            _proposal(
+                kind="object_property",
+                label="issued",
+                local_name="issued",
+                domain="Record",
+                range=range_,
+            ),
+            _proposal(
+                kind="object_property",
+                label="part",
+                local_name="part",
+                domain="Record",
+                range="Record",
+            ),
+        ]
+    )
+
+    plan = check_plan(
+        report,
+        home=HOME,
+        catalog_index=_catalog(),
+        prefixes={**PREFIXES, "xsd": str(XSD)},
+        max_terms=10,
+    )
+    terms = {term.local_name: term for term in plan.terms}
+
+    assert terms["issued"].kind == "datatype_property"
+    assert terms["issued"].range_iri == str(datatype)
+    # A class range keeps an object property.
+    assert terms["part"].kind == "object_property"
+    assert terms["part"].range_iri == f"{HOME.namespace}Record"
+    assert plan.datatype_kinds == 1
+
+
+def test_the_plan_prompt_asks_for_the_unit_of_a_numeric_property():
+    from ontocast.prompt.plan_ontology import plan_instruction
+
+    text = " ".join(plan_instruction.split())
+
+    assert "a numeric one holds a pure number (a count, a ratio, a score)" in text
+    assert "give the property's `unit` as the text writes it" in text

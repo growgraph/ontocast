@@ -86,6 +86,7 @@ from ontocast.tool.facts_validation.critic_patch import (
     FixPatch,
     compile_critic_fixes,
 )
+from ontocast.tool.facts_validation.date_values import drop_unstated_years
 from ontocast.tool.facts_validation.mandate import GapMandate
 from ontocast.tool.facts_validation.statements import StatementContract
 from ontocast.tool.llm import RUN_STOPPING_ERRORS
@@ -166,9 +167,10 @@ def _repair_facts_patch(
     Patches are parsed outside the render, so they miss its parse-time repairs;
     a bare-string IRI they insert would otherwise read as a missing property,
     a node they add would miss the type its predicates entail, an untyped
-    number would stay untyped, and a literal off its property's declared
-    range would pass. Such a literal is quarantined as the render quarantines
-    it, which raises the mandatory count and so rolls the patch back.
+    number would stay untyped, a date whose year the text does not state would
+    stay, and a literal off its property's declared range would pass. Such a
+    literal is quarantined as the render quarantines it, which raises the
+    mandatory count and so rolls the patch back.
     """
     graph = unit_state.content_unit.graph
     context = ontology_access_for_unit_facts(unit_state).effective_ontology_for_prompt()
@@ -179,6 +181,7 @@ def _repair_facts_patch(
     normalize_literals_against_schema(graph, context.graph, roles)
     _, records = repair_compact_iri_literals(graph, context.graph, known)
     _, paired = repair_paired_object_properties(graph)
+    years = drop_unstated_years(graph, unit_state.content_unit.extraction_text)
     axioms = roles.with_axioms(context.graph)
     _, turned = repair_reversed_triples(graph, axioms)
     _, entailed = materialize_entailed_types(graph, axioms)
@@ -186,7 +189,7 @@ def _repair_facts_patch(
         graph.remove(triple)
         if record not in unit_state.quarantined_literal_triples:
             unit_state.quarantined_literal_triples.append(record)
-    return [*records, *paired, *turned, *entailed]
+    return [*records, *paired, *years, *turned, *entailed]
 
 
 def _derive_ontology_labels(

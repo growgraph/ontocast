@@ -800,6 +800,14 @@ class OntologyTermProposal(BaseModel):
             "fits. Empty for a class."
         ),
     )
+    unit: str | None = Field(
+        default=None,
+        description=(
+            "Datatype property with a numeric range only: the unit its values "
+            "are stated in, as the text writes it (e.g. 'metres per second'). "
+            "Empty for a pure number: a count, a ratio, a score."
+        ),
+    )
     definition: str = Field(
         default="",
         max_length=600,
@@ -823,9 +831,9 @@ class OntologyTermProposal(BaseModel):
 
     _kind = field_validator("kind", mode="before")(_coerce_term_kind)
     _local = field_validator("local_name", mode="before")(_coerce_local_name)
-    _parent = field_validator("parent", "reuse", "domain", "range", mode="before")(
-        _blank_to_none
-    )
+    _parent = field_validator(
+        "parent", "reuse", "domain", "range", "unit", mode="before"
+    )(_blank_to_none)
     _free = field_validator("definition", "justification", mode="before")(
         _coerce_free_text
     )
@@ -875,6 +883,12 @@ class OntologyPlan(BaseModel):
     resolved_to_catalog: int = 0
     #: Planned domains and ranges that name only a generic upper class; kept.
     generic_sides: int = 0
+    #: Properties proposed as object properties over a datatype range, minted
+    #: as datatype properties.
+    datatype_kinds: int = 0
+    #: Numeric datatype properties planned with a unit, minted instead as
+    #: object properties whose values are quantity values.
+    quantity_properties: int = 0
     #: The CURIE prefixes the plan was made under, prefix to namespace; the
     #: prompts that show the plan use them.
     prefixes: dict[str, str] = Field(default_factory=dict)
@@ -1214,6 +1228,9 @@ class FactsGateRepairKind(StrEnum):
     #: A number of a value that neither its label nor the text states,
     #: removed when the unit left its loop; the label stays.
     UNGROUNDED_NUMBER_DROPPED = "ungrounded_number_dropped"
+    #: A calendar value (date, date-time, year-month, year) whose year the
+    #: unit's text does not state, removed at parse time; the label stays.
+    UNSTATED_YEAR_DROPPED = "unstated_year_dropped"
     #: A value whose numbers were all removed as ungrounded, removed with the
     #: link to it; its carrier stays.
     VALUE_WITHOUT_NUMBER_DROPPED = "value_without_number_dropped"

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-21
+
+### Added
+
+- An entity alignment (`POST /match/entities`, `EntityAligner.align_graphs`) also returns its `edges`: the pairs that matched, with their similarity.
+
+### Changed
+
+- Consolidation merges a minted property into a well-known property only when OntoCast knows what that property relates; otherwise the merge is ignored and the property keeps its own domain, range and parent (#112).
+- The ontology plan asks for the unit of a numeric datatype property; one with a unit is minted as an object property ranging over the `value_class` of `FACTS_QUANTITY_FALLBACK_VOCABULARY`, so its values keep their unit (#113).
+
+### Fixed
+
+- A well-known term the ontology plan reuses is typed in the facts context by its vocabulary, not by the plan's guess, so a literal value such as a `schema:identifier` is no longer quarantined as if the property took IRIs.
+- A property the plan proposes as an object property over a datatype range (XSD or a schema.org data type) is minted as a datatype property.
+- A critic fix that names a value node by the label its prompt listed (`_:b1`) now changes that node instead of creating an unattached one, so a unit the critic adds to a value stays with it.
+- A critic fix whose prefix declarations share one line with its statements no longer keeps a namespace it got wrong; the declaration is dropped in favour of the unit's binding, as on separate lines.
+- A date, date-time, year-month or year literal whose year the unit's text does not state is removed with an `unstated_year_dropped` repair record; "July 8" no longer becomes `0008-07-08` (#114).
+- Fact aggregation no longer weighs a merge between two ontology terms, which can never merge; `facts_rejected_merges` counts entity pairs only.
+
 ## [0.9.3] - 2026-11-24
 
 ### Added

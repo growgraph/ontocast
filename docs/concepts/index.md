@@ -115,6 +115,9 @@ when [`RENDER_MODE`](../reference/configuration/pipeline.md#render_mode) is
    parent, `demote_to_property_value` (a class that is really a value becomes
    a SKOS concept) or `drop`. OntoCast turns the answers into the change
    itself, without a model, and never edits a catalog term's own axioms. A
+   property merges into a well-known property only when OntoCast knows what
+   that property relates; otherwise the answer is ignored, since a merge
+   removes the property's own domain and range. A
    planned term with no answer is kept; a candidate with no answer is dropped.
    With [`ONTOLOGY_CONSOLIDATION`](../reference/configuration/ontology-validation.md#ontology_consolidation)
    `off`, no call is made and those defaults apply.

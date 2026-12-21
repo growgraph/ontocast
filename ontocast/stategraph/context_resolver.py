@@ -15,7 +15,7 @@ from ontocast.onto.enum import (
     OntologyContextMode,
     RetrievalMetric,
 )
-from ontocast.onto.model import OntologyPlan
+from ontocast.onto.model import OntologyPlan, OntologyPlanTerm
 from ontocast.onto.null import NULL_ONTOLOGY
 from ontocast.onto.ontology import Ontology
 from ontocast.onto.ontology_header import AmbiguousOntologyRefError
@@ -26,6 +26,7 @@ from ontocast.onto.retrieval_capabilities import (
     EmptyOntologyContextError,
     require_vector_retrieval,
 )
+from ontocast.onto.well_known import well_known_property_kind
 from ontocast.stategraph.unit_context import UnitLoopContext
 from ontocast.tool.chunk.proposition import split_proposition_windows
 from ontocast.tool.llm import use_budget_tracker
@@ -162,11 +163,21 @@ def admit_named_catalog_terms(
     )
 
 
-_KIND_TYPES = {
-    "class": OWL.Class,
-    "object_property": OWL.ObjectProperty,
-    "datatype_property": OWL.DatatypeProperty,
-}
+_PROPERTY_TYPES = {"datatype": OWL.DatatypeProperty, "object": OWL.ObjectProperty}
+
+
+def _well_known_type(term: OntologyPlanTerm) -> URIRef:
+    """The type a reused well-known term is declared with, by its vocabulary.
+
+    The plan's kind only decides class or property, a role ``check_plan``
+    checks against the registry. Object or datatype comes from the range the
+    registry publishes, else ``rdf:Property``, which the facts gate treats as
+    taking either: an unchecked guess would quarantine every literal value.
+    """
+    if term.kind == "class":
+        return OWL.Class
+    kind = well_known_property_kind(term.iri)
+    return _PROPERTY_TYPES[kind] if kind is not None else RDF.Property
 
 
 def admit_planned_terms(
@@ -182,8 +193,9 @@ def admit_planned_terms(
     shows it, and the relation the plan assigned to it is left unstated. A
     catalog term brings its catalog definition
     (:meth:`OntologyManager.term_definitions`); a well-known term is declared
-    from the plan entry: its kind, the plan's label and the plan's definition
-    of it for this document. Terms the context already defines are skipped.
+    with the type its vocabulary gives it (:func:`_well_known_type`), the
+    plan's label and the plan's definition of it for this document. Terms the
+    context already defines are skipped.
 
     Returns ``ctx`` itself when nothing is added, else a context over a new
     snapshot: a shared document context is never changed in place.
@@ -209,7 +221,7 @@ def admit_planned_terms(
         if term.iri in from_catalog:
             continue
         node = URIRef(term.iri)
-        admitted.add((node, RDF.type, _KIND_TYPES[term.kind]))
+        admitted.add((node, RDF.type, _well_known_type(term)))
         admitted.add((node, RDFS.label, Literal(term.label)))
         if term.definition:
             admitted.add((node, RDFS.comment, Literal(term.definition)))

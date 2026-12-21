@@ -39,7 +39,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -192,10 +192,10 @@ def _prefix_header(graph: Graph) -> str:
     return "\n".join(lines) + "\n" if lines else ""
 
 
-#: A Turtle prefix declaration, in either syntax rdflib accepts.
+#: A Turtle prefix declaration, in either syntax rdflib accepts, anywhere in a
+#: payload: a compact payload puts several on one line before its statements.
 _TURTLE_PREFIX_DECL = re.compile(
-    r"^[ \t]*(?:@prefix|(?i:PREFIX))[ \t]+([A-Za-z][\w.-]*)?:[ \t]*<([^>]*)>[ \t]*\.?[ \t]*$",
-    re.M,
+    r"(?<![^\s.])(?:@prefix|(?i:PREFIX))\s+([A-Za-z][\w.-]*)?:\s*<([^>]*)>\s*\.?"
 )
 
 
@@ -495,7 +495,51 @@ def _has_quarantined_literal(parsed: Graph) -> bool:
     return bool(rejected)
 
 
-def _parse_payload(text: str | None, graph: Graph) -> _ParsedPayload:
+#: A blank node label as Turtle writes it: never ending in a dot, which ends
+#: the statement.
+_BNODE_LABEL = re.compile(r"_:([A-Za-z0-9_](?:[\w.-]*[\w-])?)")
+
+#: Placeholder IRIs a shown blank node label is parsed as, then mapped back.
+_SHOWN_BNODE = "urn:ontocast:shown-bnode:"
+
+
+def _bind_shown_bnodes(body: str, shown: Mapping[str, BNode], *, iriref: bool) -> str:
+    """Write each blank node label the prompt showed as a placeholder IRI.
+
+    A parser scopes a label to its own document, so ``_:b1`` in a fix would
+    otherwise be a new node, not the unit's node listed as ``_:b1``. Labels the
+    prompt never showed stay blank nodes: the fix mints them.
+    """
+
+    def placeholder(match: re.Match[str]) -> str:
+        label = match.group(1)
+        if label not in shown:
+            return match.group(0)
+        iri = f"{_SHOWN_BNODE}{label}"
+        return f"<{iri}>" if iriref else iri
+
+    return _BNODE_LABEL.sub(placeholder, body) if shown else body
+
+
+def _restore_shown_bnodes(parsed: Graph, shown: Mapping[str, BNode]) -> None:
+    """Replace each placeholder IRI with the unit's blank node it stands for."""
+
+    def node(term: Node) -> Node:
+        text = str(term)
+        if isinstance(term, URIRef) and text.startswith(_SHOWN_BNODE):
+            return shown.get(text.removeprefix(_SHOWN_BNODE), term)
+        return term
+
+    for subject, predicate, obj in list(parsed):
+        restored = (node(subject), predicate, node(obj))
+        if restored != (subject, predicate, obj):
+            parsed.remove((subject, predicate, obj))
+            parsed.add(restored)
+
+
+def _parse_payload(
+    text: str | None, graph: Graph, shown: Mapping[str, BNode] | None = None
+) -> _ParsedPayload:
     """Parse one fix payload, tolerating what models actually emit.
 
     Deliberately format-tolerant rather than format-dispatched: the payload's
@@ -504,6 +548,8 @@ def _parse_payload(text: str | None, graph: Graph) -> _ParsedPayload:
     Args:
         text: ``correct_value`` (or a legacy ``incorrect_value``) as written.
         graph: The unit graph, for prefix bindings.
+        shown: The blank node labels the prompt listed, each with the unit's
+            node: a payload naming one means that node.
 
     A well-known term spelled in a variant of its namespace comes back in its
     canonical namespace, as the unit graph holds it.
@@ -518,8 +564,11 @@ def _parse_payload(text: str | None, graph: Graph) -> _ParsedPayload:
     body = (text or "").strip()
     if not body:
         return _ParsedPayload()
+    labels = shown or {}
     if body[0] in "{[":
-        bound = _with_unit_bindings(body, graph)
+        bound = _with_unit_bindings(
+            _bind_shown_bnodes(body, labels, iriref=False), graph
+        )
         if bound is None:
             return _ParsedPayload()
         try:
@@ -527,6 +576,7 @@ def _parse_payload(text: str | None, graph: Graph) -> _ParsedPayload:
             parsed.parse(data=bound, format="json-ld")
         except Exception:
             return _ParsedPayload()
+        _restore_shown_bnodes(parsed, labels)
         # A JSON body that yields no statement -- a bare literal, or a node
         # reference with no predicates -- is not a patch, whatever it meant.
         if not len(parsed) or _has_malformed_iri(parsed):
@@ -539,7 +589,9 @@ def _parse_payload(text: str | None, graph: Graph) -> _ParsedPayload:
         return _ParsedPayload(graph=parsed)
 
     header = _prefix_header(graph)
-    body = _drop_conflicting_prefix_declarations(body, graph)
+    body = _bind_shown_bnodes(
+        _drop_conflicting_prefix_declarations(body, graph), labels, iriref=True
+    )
     for candidate in [
         *_terminator_candidates(body),
         *_terminator_candidates(_turtleize(body)),
@@ -549,6 +601,7 @@ def _parse_payload(text: str | None, graph: Graph) -> _ParsedPayload:
             parsed.parse(data=header + candidate, format="turtle")
         except Exception:
             continue
+        _restore_shown_bnodes(parsed, labels)
         if len(parsed):
             if _has_malformed_iri(parsed):
                 return _ParsedPayload()
@@ -782,9 +835,14 @@ def compile_critic_fixes(
     unresolved_prefix = 0
     junk_refused = 0
     quarantined_literal = 0
+    shown = (
+        {str(label): node for node, label in index.bnode_labels.items()}
+        if index is not None
+        else {}
+    )
 
     for fix in fixes:
-        parsed_correct = _parse_payload(fix.correct_value, graph)
+        parsed_correct = _parse_payload(fix.correct_value, graph, shown)
         correct = parsed_correct.graph
         # A payload that named an unexpandable prefix is counted once per fix,
         # and only when the fix needed that payload: a REMOVE cited by id is
@@ -828,7 +886,7 @@ def compile_critic_fixes(
                 # Fallback for a fix that cites no id. The quoted statements must
                 # all be present: a misquote has misunderstood the graph, and
                 # acting on it would delete something the critic never looked at.
-                parsed_incorrect = _parse_payload(fix.incorrect_value, graph)
+                parsed_incorrect = _parse_payload(fix.incorrect_value, graph, shown)
                 incorrect = parsed_incorrect.graph
                 unresolved = unresolved or parsed_incorrect.unresolved_prefix
                 quoted = (

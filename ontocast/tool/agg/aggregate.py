@@ -1412,11 +1412,15 @@ class EmbeddingBasedAggregator:
         direct_relation_pairs: set[frozenset[URIRef]] | None = None,
         guard_context: MergeGuardContext | None = None,
         key_pairs: set[frozenset[URIRef]] | None = None,
+        fixed: AbstractSet[URIRef] = frozenset(),
     ) -> tuple[
         list[list[URIRef]],
         list[tuple[URIRef, URIRef, float | None, tuple[str, ...]]],
     ]:
         """Merge the candidate pairs that identity evidence supports.
+
+        ``fixed`` entities (ontology terms) keep their own IRIs, so a pair of
+        two of them is never a candidate; each may still take a minted entity.
 
         Evidence order: unions for shared keys and "same" verdicts
         (``key_pairs``) first -- those a confirming name also supports before
@@ -1554,6 +1558,8 @@ class EmbeddingBasedAggregator:
             ordered = sorted(candidate_cluster, key=str)
             for left, right in combinations(ordered, 2):
                 cluster_pairs.append((left, right))
+                if left in fixed and right in fixed:
+                    continue
                 pair = frozenset((left, right))
                 score = self._candidate_similarity(left, right, embeddings)
                 confirmed = pair in keyed
@@ -2071,6 +2077,11 @@ class EmbeddingBasedAggregator:
                 direct_relation_pairs=direct_relation_pairs,
                 guard_context=guard_context,
                 key_pairs=(key_pairs | confirmed) or None,
+                fixed=frozenset(
+                    entity
+                    for entity, is_known in entity_is_known_ontology.items()
+                    if is_known
+                ),
             )
         else:
             # Consolidation off: every entity is its own cluster, so nothing is

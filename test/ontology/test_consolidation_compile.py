@@ -249,6 +249,78 @@ def test_a_well_known_target_must_exist_and_share_the_role():
     )
 
 
+DCT = "http://purl.org/dc/terms/"
+SCHEMA = "https://schema.org/"
+SOSA = "http://www.w3.org/ns/sosa/"
+
+
+def _record_properties() -> RDFGraph:
+    """A minted property with its own sides and parent, named like schema.org's."""
+    graph = RDFGraph()
+    graph.add((u("Assignment"), RDF.type, OWL.Class))
+    graph.add((u("Assignment"), RDFS.label, Literal("Assignment")))
+    graph.add((u("supersededBy"), RDF.type, OWL.ObjectProperty))
+    graph.add((u("supersededBy"), RDFS.label, Literal("superseded by")))
+    graph.add((u("supersededBy"), RDFS.subPropertyOf, URIRef(f"{DCT}isReplacedBy")))
+    graph.add((u("supersededBy"), RDFS.domain, u("Assignment")))
+    graph.add((u("supersededBy"), RDFS.range, u("Assignment")))
+    graph.add((u("hasResult"), RDF.type, OWL.ObjectProperty))
+    graph.add((u("hasResult"), RDFS.label, Literal("has result")))
+    return graph
+
+
+def test_a_property_never_merges_into_a_well_known_property_of_unknown_sides():
+    graph = _record_properties()
+    actions = [act("home:supersededBy", "merge_into", f"{SCHEMA}supersededBy")]
+
+    compiled, ignored = _decide(actions, graph)
+
+    assert ignored == [("home:supersededBy", "merge target's sides are not known")]
+    assert compiled.decided[str(u("supersededBy"))].action == "keep"
+    compiled.apply_to(graph)
+    assert (u("supersededBy"), RDFS.domain, u("Assignment")) in graph
+    assert (u("supersededBy"), RDFS.range, u("Assignment")) in graph
+    assert (
+        u("supersededBy"),
+        RDFS.subPropertyOf,
+        URIRef(f"{DCT}isReplacedBy"),
+    ) in graph
+
+
+def test_a_property_merges_into_a_well_known_property_whose_sides_are_known():
+    graph = _record_properties()
+    actions = [act("home:hasResult", "merge_into", f"{SOSA}hasResult")]
+
+    compiled, ignored = _decide(actions, graph)
+
+    assert ignored == []
+    assert compiled.decided[str(u("hasResult"))].target == f"{SOSA}hasResult"
+
+
+def test_a_property_still_merges_into_a_catalog_property():
+    graph = _record_properties()
+    actions = [act("home:supersededBy", "merge_into", "cat:hasPart")]
+
+    compiled, ignored = _decide(actions, graph)
+
+    assert ignored == []
+    assert compiled.decided[str(u("supersededBy"))].target == str(u("hasPart", CAT))
+
+
+def test_no_duplicate_flag_points_at_a_well_known_property_of_unknown_sides():
+    from ontocast.tool.ontology_validation.consolidate import structural_flags
+
+    graph = _record_properties()
+    graph.add((u("version"), RDF.type, OWL.DatatypeProperty))
+    catalog = _catalog()
+
+    flags = structural_flags(minted_terms([graph], catalog), [graph], catalog)
+
+    assert "well_known_duplicate" not in flags.get(str(u("supersededBy")), {})
+    assert "well_known_duplicate" not in flags.get(str(u("version")), {})
+    assert flags[str(u("hasResult"))]["well_known_duplicate"] == (f"{SOSA}hasResult",)
+
+
 def test_the_consolidation_prompt_shows_what_each_flag_points_at():
     from ontocast.agent.consolidate_ontology import flag_targets
 

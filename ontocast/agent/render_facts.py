@@ -60,6 +60,7 @@ from ontocast.tool.facts_validation import (
     repair_reversed_triples,
     resolve_code_literals,
 )
+from ontocast.tool.facts_validation.date_values import drop_unstated_years
 from ontocast.tool.facts_validation.unit_findings import UnitPromptScope
 from ontocast.tool.llm import RUN_STOPPING_ERRORS
 from ontocast.tool.validate import partition_object_property_literal_triples
@@ -72,6 +73,7 @@ def _normalize_and_repair_graph(
     ontology_context_graph: RDFGraph,
     tools: AtomicToolBox,
     *,
+    text: str,
     budget_tracker: BudgetTracker | None = None,
 ) -> tuple[RDFGraph, list[GraphRepairRecord]]:
     """Apply LLM-free parse-time fixes to a rendered graph in place.
@@ -93,6 +95,8 @@ def _normalize_and_repair_graph(
         tools: Supplies the alias tie-break floor, the full-catalog term set,
             code predicates, and the quantity fallback vocabulary (alias
             exemptions and the degenerate-bound promotion roles).
+        text: The unit's text, against which a calendar value's year must be
+            stated (:func:`drop_unstated_years`).
         budget_tracker: Charged ``"repair/deterministic"``. Both scans here walk
             the whole ontology graph per call, so this is timed to show how much
             of it is per-unit-invariant work.
@@ -124,6 +128,7 @@ def _normalize_and_repair_graph(
         graph, ontology_context_graph, tools.code_predicates
     )
     paired, paired_records = repair_paired_object_properties(graph)
+    year_records = drop_unstated_years(graph, text)
     axioms = tools.catalog_roles().with_axioms(ontology_context_graph)
     reversed_count, reversed_records = repair_reversed_triples(graph, axioms)
     entailed, entailed_records = materialize_entailed_types(graph, axioms)
@@ -165,6 +170,7 @@ def _normalize_and_repair_graph(
         *alias_records,
         *code_records,
         *paired_records,
+        *year_records,
         *reversed_records,
         *entailed_records,
     ]
@@ -491,6 +497,7 @@ async def render_facts_fresh(
             clean_graph,
             ontology_context_graph,
             tools,
+            text=state.content_unit.extraction_text,
             budget_tracker=state.budget_tracker,
         )
         state.applied_repairs.extend(repair_records)

@@ -583,6 +583,47 @@ def well_known_by_local_name(local_name: str, role: WellKnownRole) -> tuple[str,
     )
 
 
+def well_known_property_defined(iri: str) -> bool:
+    """Whether the registry holds what the property relates, not only its name.
+
+    A property is defined when its vocabulary gives it a published range
+    (datatype or class), a role for a statement, a temporal object, a paired
+    object property or an anchoring use. Only such a property can replace a
+    minted property's own domain and range.
+    """
+    vocabulary = well_known_vocabulary(iri)
+    if vocabulary is None:
+        return False
+    name = _split(iri)[1]
+    return (
+        name in vocabulary.datatype_ranges
+        or name in vocabulary.class_ranges
+        or name in vocabulary.statement_roles
+        or name in vocabulary.temporal_properties
+        or name in vocabulary.object_pairs
+        or name in vocabulary.object_pairs.values()
+        or name in vocabulary.anchor_properties
+    )
+
+
+def well_known_property_kind(iri: str) -> Literal["datatype", "object"] | None:
+    """Whether the registry publishes a datatype or a class range for a property.
+
+    Returns:
+        ``"datatype"`` or ``"object"``, or ``None`` when its vocabulary publishes
+        neither, so whether it takes literals or IRIs is not known.
+    """
+    vocabulary = well_known_vocabulary(iri)
+    if vocabulary is None:
+        return None
+    name = _split(iri)[1]
+    if name in vocabulary.datatype_ranges:
+        return "datatype"
+    if name in vocabulary.class_ranges:
+        return "object"
+    return None
+
+
 def well_known_terms(namespace: str) -> set[str]:
     """The term IRIs of the vocabulary at ``namespace``, spelled in it.
 
@@ -765,6 +806,8 @@ __all__ = [
     "well_known_namespaces",
     "well_known_object_pairs",
     "well_known_prompt_list",
+    "well_known_property_defined",
+    "well_known_property_kind",
     "well_known_terms",
     "well_known_closed_ranges",
     "well_known_datatype_ranges",

@@ -10,6 +10,10 @@ ignored, and every action is checked before it is applied:
 - a ``merge_into`` / ``generalise_to`` target must be a listed minted term, a
   catalog term or a well-known term of compatible role, and a merge chain must
   end at a term that survives;
+- a property merges into a well-known property only when the registry defines
+  what that property relates (:func:`well_known_property_defined`): a merge
+  removes the minted property's own domain and range, so its target must
+  supply them;
 - ``demote_to_property_value`` applies to classes only.
 
 An invalid action falls back to the term's default: ``keep``, or ``drop`` for a
@@ -32,6 +36,7 @@ from ontocast.onto.rdfgraph import RDFGraph
 from ontocast.onto.sparql_models import GraphUpdate, TripleOp
 from ontocast.onto.well_known import (
     well_known_by_local_name,
+    well_known_property_defined,
     well_known_role,
     well_known_vocabulary,
 )
@@ -112,6 +117,24 @@ def _target_role_ok(
     return well_known_role(target) == role
 
 
+def _merge_target_defined(
+    target: str,
+    role: str,
+    *,
+    minted: Mapping[str, str],
+    catalog_index: CatalogSurfaceIndex,
+) -> bool:
+    """Whether ``target`` supplies what a merged term of ``role`` loses.
+
+    A merge removes the term's own triples. A class keeps its uses, which are
+    rewritten to the target; a property also loses its domain and range, so
+    a well-known target must be one whose sides the registry holds.
+    """
+    if role != "property" or target in minted or target in catalog_index.terms:
+        return True
+    return well_known_property_defined(target)
+
+
 def resolve_actions(
     actions: Iterable[OntologyTermAction],
     *,
@@ -177,6 +200,11 @@ def resolve_actions(
             ):
                 ignored.append((action.term, f"invalid target for {action.action}"))
                 continue
+            if action.action == "merge_into" and not _merge_target_defined(
+                target, role, minted=minted, catalog_index=catalog_index
+            ):
+                ignored.append((action.term, "merge target's sides are not known"))
+                continue
         if action.action == "demote_to_property_value" and role != "class":
             ignored.append((action.term, "only a class can be demoted"))
             continue
@@ -234,7 +262,8 @@ def compile_actions(
     """The deletes and inserts the decided actions make on ``graph``.
 
     - ``merge_into T``: the term's own triples go (``T`` carries its
-      definition); every other triple naming it names ``T`` instead.
+      definition: :func:`resolve_actions` admits only such a ``T``); every
+      other triple naming it names ``T`` instead.
     - ``generalise_to T``: its named parents are replaced by ``T``.
     - ``demote_to_property_value``: its class typing and named superclasses
       go; it becomes a ``skos:Concept`` individual whose former parents are
@@ -351,8 +380,9 @@ def structural_flags(
     - ``catalog_duplicate``: its label or local name names exactly one catalog
       term of compatible role, the target;
     - ``well_known_duplicate``: a term of the same role in a well-known
-      vocabulary has its local name, ignoring case; those terms are the
-      targets.
+      vocabulary has its local name, ignoring case, and could be merged into
+      (for a property, one whose sides the registry holds); those terms are
+      the targets.
 
     Model-free; a term with no flag needs no model call.
     """
@@ -394,7 +424,11 @@ def structural_flags(
                 flag(iri, "catalog_duplicate", (match.catalog_iri,))
             break
         if role in ("class", "property") and well_known_vocabulary(iri) is None:
-            same = well_known_by_local_name(_local_name(iri), role)
+            same = tuple(
+                target
+                for target in well_known_by_local_name(_local_name(iri), role)
+                if role != "property" or well_known_property_defined(target)
+            )
             if same:
                 flag(iri, "well_known_duplicate", same)
     return flags

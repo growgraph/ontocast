@@ -317,7 +317,7 @@ strings in the JSON body.
 
 | Route | Body | Returns in `data` |
 |---|---|---|
-| `POST /match/entities` | `graphs` (a list of `{id, graph}`), `regime` (`ontology_loose` (default) or `ontology_strict`), `similarity_threshold` (0 to 1; default `AGG_SIMILARITY_THRESHOLD`), `embedding_model` (default `AGG_EMBEDDING_MODEL`) | Entity clusters across the graphs |
+| `POST /match/entities` | `graphs` (a list of `{id, graph}`), `regime` (`ontology_loose` (default) or `ontology_strict`), `similarity_threshold` (0 to 1; default `AGG_SIMILARITY_THRESHOLD`), `embedding_model` (default `AGG_EMBEDDING_MODEL`) | `clusters` (entities that are one across the graphs) and `edges` (the pairs that matched, each with its `similarity`; two members of a cluster need not share an edge) |
 | `POST /match/derive-matches` | `clusters` (from `/match/entities`), `predicted_graph_id`, `gt_graph_id`, `similarity_threshold` (default `0`) | `entity_matches`: one-to-one predicted-to-reference matches |
 | `POST /match/evaluate` | `predicted_graph`, `gt_graph`, `entity_matches` | Triple, fact and entity precision, recall and F1. `rdfs:label` triples are not counted; entities are the subjects and objects that are not vocabulary. A ratio with a zero denominator (nothing predicted, or no reference) is `null` |
 

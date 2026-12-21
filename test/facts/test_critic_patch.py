@@ -753,3 +753,65 @@ def test_a_payload_with_an_iri_no_iriref_can_hold_is_refused(correct) -> None:
 
     assert compiled.update is None
     assert compiled.residual == [fix]
+
+
+_VALUE_TTL = f"""
+@prefix cd: <{CD}> .
+@prefix qudt: <http://qudt.org/schema/qudt/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+cd:maneuvers qudt:hasQuantityValue [
+    a qudt:QuantityValue ;
+    qudt:numericValue 1 ;
+    rdfs:label "about one revolution per hour"
+] .
+"""
+
+QUDT_UNIT = URIRef("http://qudt.org/schema/qudt/unit")
+REV_PER_HR = URIRef("http://qudt.org/vocab/unit/REV-PER-HR")
+
+
+def _value_graph_and_label():
+    graph = RDFGraph()
+    graph.parse(data=_VALUE_TTL, format="turtle")
+    index = build_triple_index(graph)
+    ((node, label),) = index.bnode_labels.items()
+    return graph, index, node, str(label)
+
+
+@pytest.mark.parametrize("syntax", ["turtle", "json-ld"])
+def test_an_addition_to_a_shown_blank_node_lands_on_that_node(syntax) -> None:
+    """The critic names a value node by the label it was shown; it means that node."""
+    graph, index, node, label = _value_graph_and_label()
+    payload = (
+        "@prefix qudt: <http://qudt.org/schema/qudt/> . "
+        "@prefix unit: <http://qudt.org/vocab/unit/> . "
+        f"_:{label} qudt:unit unit:REV-PER-HR ."
+        if syntax == "turtle"
+        else f'{{"@id": "_:{label}", "{QUDT_UNIT}": {{"@id": "{REV_PER_HR}"}}}}'
+    )
+
+    compiled = compile_critic_fixes([_fix("ADD", correct=payload)], graph, index=index)
+
+    assert compiled.update is not None
+    apply_compiled_patch(graph, compiled.update)
+    assert (node, QUDT_UNIT, REV_PER_HR) in graph
+    assert len(set(graph.subjects(QUDT_UNIT, REV_PER_HR))) == 1
+
+
+def test_an_unshown_blank_node_label_in_a_fix_is_a_new_node() -> None:
+    graph, index, node, label = _value_graph_and_label()
+    payload = (
+        f"@prefix cd: <{CD}> . @prefix qudt: <http://qudt.org/schema/qudt/> . "
+        f"cd:maneuvers qudt:hasQuantityValue _:{label}x . "
+        f"_:{label}x qudt:numericValue 2 ."
+    )
+
+    compiled = compile_critic_fixes([_fix("ADD", correct=payload)], graph, index=index)
+
+    assert compiled.update is not None
+    apply_compiled_patch(graph, compiled.update)
+    values = set(
+        graph.objects(None, URIRef("http://qudt.org/schema/qudt/hasQuantityValue"))
+    )
+    assert node in values and len(values) == 2

@@ -76,7 +76,8 @@ links them instead. For each pair of entities:
 
 ## Why a merge was refused
 
-`retrieval_metrics.facts_rejected_merges` counts the refused pairs. With
+`retrieval_metrics.facts_rejected_merges` counts the refused pairs. Two ontology
+terms are never a pair: each keeps its own IRI. With
 [`LOGGING_LEVEL=DEBUG`](../reference/configuration/pipeline.md#logging_level),
 the log names each pair and the reasons, which can be several:
 
@@ -172,6 +173,11 @@ predicates). A score with nothing to divide by, such as precision for an empty
 prediction, is `null`, so it does not count as zero in an average. The
 `match-graphs` command runs the same comparison over two directories of Turtle
 files. See the [HTTP API](../reference/http_api.md).
+
+An alignment returns clusters and the edges inside them. A cluster joins every
+entity reachable through matched pairs, so an entity can share a cluster with
+one it never matched; the edges list the pairs that did match, with their
+scores.
 
 The route, the command and the `ontocast_align_entities` agent tool use
 [`AGG_SIMILARITY_THRESHOLD`](../reference/configuration/aggregation.md#agg_similarity_threshold)

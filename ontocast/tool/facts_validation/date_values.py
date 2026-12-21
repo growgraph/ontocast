@@ -31,8 +31,10 @@ from ontocast.onto.well_known import (
     well_known_datatype_ranges,
     well_known_temporal_properties,
 )
-from ontocast.onto.xsd_lexical import CALENDAR_DATATYPES
+from ontocast.onto.xsd_lexical import CALENDAR_DATATYPES, is_valid_temporal_lexical
 from ontocast.tool.facts_validation.terms import superclass_closure
+from ontocast.tool.llm import record_active_count
+from ontocast.util.numeric_inventory import stated_number_spans
 
 #: Datatypes that state a date or a time; a node holding one is dated.
 DATE_DATATYPES: frozenset[URIRef] = CALENDAR_DATATYPES
@@ -276,4 +278,74 @@ def add_date_values(
     return records
 
 
-__all__ = ["DATE_DATATYPES", "add_date_values", "parse_date_label"]
+_CALENDAR_PARTS = re.compile(r"-?(\d{4,})(?:-(\d{2}))?(?:-(\d{2}))?")
+
+
+def _calendar_parts(value: Literal) -> tuple[int, list[int]] | None:
+    """The year of a valid calendar literal and its other date parts."""
+    datatype = URIRef(str(value.datatype)) if value.datatype else None
+    if datatype is None or datatype not in CALENDAR_DATATYPES:
+        return None
+    lexical = str(value).strip()
+    if not is_valid_temporal_lexical(lexical, datatype):
+        return None
+    match = _CALENDAR_PARTS.match(lexical)
+    if match is None:
+        return None
+    year, *rest = match.groups()
+    return int(year), [int(part) for part in rest if part is not None]
+
+
+def drop_unstated_years(graph: RDFGraph, text: str) -> list[GraphRepairRecord]:
+    """Remove calendar literals whose year the text does not state.
+
+    A model asked for an ``xsd:date`` of "July 8" may fill in a year the text
+    never gives, and the result is a valid date no datatype check rejects.
+    The year counts as stated when the text writes its number in digits more
+    often than the literal's own month and day account for, so "July 8" does
+    not state the year 8. Read from digits only, the test needs no month
+    names and holds in any language. Calendar datatypes only (``xsd:date``,
+    ``dateTime``, ``gYearMonth``, ``gYear``); the subject's label keeps the
+    text.
+
+    Args:
+        graph: A rendered facts graph; edited in place.
+        text: The text the graph was rendered from.
+
+    Returns:
+        list[GraphRepairRecord]: One ``unstated_year_dropped`` record per
+        literal removed, its source the subject and its target the literal.
+    """
+    written: dict[int, int] = {}
+    for value, _, _ in stated_number_spans(text):
+        if value.isdigit():
+            written[int(value)] = written.get(int(value), 0) + 1
+    records: list[GraphRepairRecord] = []
+    for subject, predicate, obj in sorted(graph, key=str):
+        if not isinstance(obj, Literal):
+            continue
+        parts = _calendar_parts(obj)
+        if parts is None:
+            continue
+        year, others = parts
+        if written.get(year, 0) > others.count(year):
+            continue
+        graph.remove((subject, predicate, obj))
+        records.append(
+            GraphRepairRecord(
+                kind=FactsGateRepairKind.UNSTATED_YEAR_DROPPED,
+                source=str(subject),
+                target=f'"{obj}"^^<{obj.datatype}>',
+            )
+        )
+    if records:
+        record_active_count("repair/unstated_year", len(records))
+    return records
+
+
+__all__ = [
+    "DATE_DATATYPES",
+    "add_date_values",
+    "drop_unstated_years",
+    "parse_date_label",
+]
