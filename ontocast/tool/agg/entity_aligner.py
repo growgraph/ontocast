@@ -15,6 +15,7 @@ from .aggregate import EmbeddingBasedAggregator
 from .clustering import EntityClusterer
 from .match_common import GraphEntityRef, cosine_similarity
 from .match_models import (
+    AlignmentEdge,
     EntityAlignmentResult,
     EntityCluster,
     GraphEntityMember,
@@ -296,6 +297,17 @@ class EntityAligner:
                 )
             clusters.append(EntityCluster(members=members))
 
+        alignment_edges = [
+            AlignmentEdge(
+                left_graph_id=left.graph_id,
+                left_entity=left.entity,
+                right_graph_id=right.graph_id,
+                right_entity=right.entity,
+                similarity=edge_scores[(left, right)],
+            )
+            for left, right in edges
+        ]
+
         logger.info(
             "Aligned %s entities into %s clusters across %s graphs",
             len(refs),
@@ -308,4 +320,5 @@ class EntityAligner:
             entity_count=len(refs),
             cluster_count=len(clusters),
             clusters=clusters,
+            edges=alignment_edges,
         )

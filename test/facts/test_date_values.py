@@ -19,6 +19,7 @@ from ontocast.onto.state import AgentState
 from ontocast.stategraph.facts_gate import run_facts_gate
 from ontocast.tool.facts_validation.date_values import (
     add_date_values,
+    drop_unstated_years,
     parse_date_label,
 )
 from ontocast.toolbox import ToolBox
@@ -232,3 +233,64 @@ def test_gate_dates_bare_date_nodes_and_counts_them() -> None:
         for record in state.facts_gate_repairs
         if record.kind == FactsGateRepairKind.DATE_VALUE_ADDED
     ] == [FactsGateRepairKind.DATE_VALUE_ADDED]
+
+
+def _dated(value: str, datatype: URIRef = XSD.date) -> RDFGraph:
+    graph = RDFGraph()
+    graph.add((_cd("notice"), URIRef(f"{EX}issued"), Literal(value, datatype=datatype)))
+    return graph
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "datatype"),
+    [
+        ("Exhibition bulletin, July 8.", "0008-07-08", XSD.date),
+        ("Exhibition bulletin, July 8.", "2026-07-08", XSD.date),
+        ("Bulletin of 8 July, issued at noon.", "0008-07-08T12:00:00", XSD.dateTime),
+        ("Issued in July.", "2026-07", XSD.gYearMonth),
+        ("Issued in summer.", "2026", XSD.gYear),
+    ],
+)
+def test_a_calendar_value_whose_year_the_text_does_not_state_is_dropped(
+    text, value, datatype
+):
+    graph = _dated(value, datatype)
+
+    records = drop_unstated_years(graph, text)
+
+    assert len(graph) == 0
+    assert [(r.kind, r.source) for r in records] == [
+        (FactsGateRepairKind.UNSTATED_YEAR_DROPPED, str(_cd("notice")))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "datatype"),
+    [
+        ("July 20, 1969: the landing.", "1969-07-20", XSD.date),
+        ("Le bulletin du 8 juillet 2024.", "2024-07-08", XSD.date),
+        ("Issued 2024-07-08.", "2024-07-08", XSD.date),
+        ("Issued in 2024.", "2024", XSD.gYear),
+        # A number written twice may be the year once: kept, not guessed.
+        ("On July 8 the 8 members met.", "0008-07-08", XSD.date),
+    ],
+)
+def test_a_calendar_value_whose_year_the_text_states_is_kept(text, value, datatype):
+    graph = _dated(value, datatype)
+
+    assert drop_unstated_years(graph, text) == []
+    assert len(graph) == 1
+
+
+def test_only_calendar_values_are_judged():
+    graph = RDFGraph()
+    graph.add(
+        (_cd("notice"), URIRef(f"{EX}day"), Literal("--07-08", datatype=XSD.gMonthDay))
+    )
+    graph.add(
+        (_cd("notice"), URIRef(f"{EX}count"), Literal("1969", datatype=XSD.integer))
+    )
+    graph.add((_cd("notice"), URIRef(f"{EX}note"), Literal("2026-07-08")))
+
+    assert drop_unstated_years(graph, "July 8.") == []
+    assert len(graph) == 3

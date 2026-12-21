@@ -106,6 +106,7 @@ wall × effective workers ≈ llm/provider + llm/inflight_wait
 | `repair/compact_iri_literal` | `ontocast/tool/facts_validation/literal_repair.py` | Compact IRIs written as plain strings on an IRI-valued position and coerced back to IRIs: in facts renders and their critic and completion patches, and on the schema predicates of ontology renders |
 | `repair/entailed_type` | `ontocast/tool/facts_validation/literal_repair.py` | `rdf:type` triples added from a predicate's `rdfs:domain` or `rdfs:range`, or on an untyped node from the one class its links list, in renders and in critic and completion patches |
 | `repair/paired_object_property` | `ontocast/tool/facts_validation/literal_repair.py` | Nodes moved off a well-known datatype property onto the object property its vocabulary pairs with it (`sosa:hasSimpleResult` to `sosa:hasResult`) |
+| `repair/unstated_year` | `ontocast/tool/facts_validation/date_values.py` | Calendar literals removed because the unit's text does not state their year, in facts renders and their critic and completion patches |
 | `repair/triple_reversed` | `ontocast/tool/facts_validation/literal_repair.py` | Triples turned around in a facts render because both ends were outside the predicate's domain and range as written and fit them swapped |
 | `llm/ontology_selection` | `ontocast/agent/select_ontology_catalog.py` | Ontology selection calls, one per unit in `selected_single_ontology` mode |
 | `chapter/text_chars_before` | `ontocast/agent/render_facts.py` | Summed length of capped text literals before the text caps |

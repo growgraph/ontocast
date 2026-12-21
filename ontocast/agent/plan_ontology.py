@@ -19,6 +19,7 @@ from ontocast.agent.common import call_llm_with_retry
 from ontocast.onto.enum import LLMPhase, Status
 from ontocast.onto.identity import OntologyIdentity
 from ontocast.onto.model import OntologyPlan, OntologyPlanReport
+from ontocast.onto.prefixes import standard_namespace_prefixes
 from ontocast.onto.state import AgentState
 from ontocast.prompt.common import system_preamble_ontology, text_template
 from ontocast.prompt.plan_ontology import (
@@ -37,7 +38,7 @@ from ontocast.tool.ontology_validation.catalog_terms import (
     catalog_terms,
     format_term_sheet,
 )
-from ontocast.tool.ontology_validation.plan import check_plan
+from ontocast.tool.ontology_validation.plan import check_plan, expand_reference
 from ontocast.toolbox import ToolBox
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,22 @@ async def propose_plan(
         )
 
 
+def quantity_value_class(tools: ToolBox, prefixes: dict[str, str]) -> str | None:
+    """The configured class of quantity values as an IRI, or ``None``.
+
+    ``FACTS_QUANTITY_FALLBACK_VOCABULARY`` ``value_class``: the class the facts
+    render types a quantity value with when the catalog has none. Empty
+    names none.
+    """
+    vocabulary = tools.config.get_tool_config().facts_validation
+    term = (vocabulary.quantity_fallback_vocabulary or {}).get("value_class", "")
+    if not term:
+        return None
+    bindings = {prefix: ns for ns, prefix in standard_namespace_prefixes().items()}
+    bindings.update(prefixes)
+    return expand_reference(term, bindings)
+
+
 async def plan_ontology(state: AgentState, tools: ToolBox) -> AgentState:
     """Set ``state.ontology_plan`` for a run that renders an ontology.
 
@@ -171,6 +188,7 @@ async def plan_ontology(state: AgentState, tools: ToolBox) -> AgentState:
         catalog_index=tools.ontology_manager.catalog_surface_index(),
         prefixes=prefixes,
         max_terms=config.plan_max_terms,
+        quantity_value_class=quantity_value_class(tools, prefixes),
     )
     if not plan.terms:
         # An empty plan would hold back every term the units mint; a model
@@ -190,6 +208,8 @@ async def plan_ontology(state: AgentState, tools: ToolBox) -> AgentState:
             "plan_resolved_to_catalog": plan.resolved_to_catalog,
             "plan_rejected": len(plan.rejected),
             "plan_generic_sides": plan.generic_sides,
+            "plan_datatype_kinds": plan.datatype_kinds,
+            "plan_quantity_properties": plan.quantity_properties,
         }
     )
     logger.info(

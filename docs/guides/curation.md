@@ -26,7 +26,9 @@ Only flagged terms go to the model, in batches. For each one it answers
 `keep`, `merge_into` another term, `generalise_to` a broader parent,
 `demote_to_property_value` (the class becomes a SKOS concept) or `drop`.
 OntoCast turns the answers into one change of the ontology without a model,
-and ignores an answer about an authored term or a term that was not flagged.
+and ignores an answer about an authored term or a term that was not flagged,
+and a merge of a property into a well-known property whose domain and range
+OntoCast does not know.
 
 ## Run it
 

@@ -6,7 +6,7 @@ from rdflib import RDF, RDFS, Literal, URIRef
 
 from ontocast.onto.rdfgraph import RDFGraph
 from ontocast.tool.agg.entity_aligner import EntityAligner
-from ontocast.tool.agg.match_models import MatchRegime, TaggedGraph
+from ontocast.tool.agg.match_models import AlignmentEdge, MatchRegime, TaggedGraph
 from test.embedding_test_helpers import install_fake_encoder
 
 pytestmark = pytest.mark.unit
@@ -217,3 +217,46 @@ def test_align_same_uri_clusters_in_strict_regime() -> None:
         for member in cluster.members
     }
     assert members_by_entity[shared_predicate] == {"predicted", "gt"}
+
+
+def test_edges_name_the_pairs_that_matched_inside_a_chained_cluster() -> None:
+    """p2 carries both names, so one cluster holds all four; p1 matched only g1."""
+    sample = URIRef("https://ontology.example/Sample")
+    gt_graph = RDFGraph()
+    predicted_graph = RDFGraph()
+    g1, g2 = URIRef("https://gt.example/g1"), URIRef("https://gt.example/g2")
+    p1, p2 = URIRef("https://pred.example/p1"), URIRef("https://pred.example/p2")
+    for graph, entity, labels in (
+        (gt_graph, g1, ["Sample A"]),
+        (gt_graph, g2, ["Sample B"]),
+        (predicted_graph, p1, ["Sample A"]),
+        (predicted_graph, p2, ["Sample A", "Sample B"]),
+    ):
+        graph.add((entity, RDF.type, sample))
+        for label in labels:
+            graph.add((entity, RDFS.label, Literal(label)))
+
+    aligner = EntityAligner(similarity_threshold=0.99)
+
+    def fake_encode(texts, **_kwargs):
+        return [np.array([float(i), 1.0]) for i, _ in enumerate(texts)]
+
+    install_fake_encoder(aligner.clusterer, fake_encode)
+    result = aligner.align_graphs(
+        [
+            TaggedGraph(id="predicted", graph=predicted_graph),
+            TaggedGraph(id="gt", graph=gt_graph),
+        ]
+    )
+
+    chained = next(c for c in result.clusters if len(c.members) == 4)
+    assert {m.entity for m in chained.members} == {g1, g2, p1, p2}
+    instances = {g1, g2, p1, p2}
+    pairs = {
+        frozenset({edge.left_entity, edge.right_entity})
+        for edge in result.edges
+        if {edge.left_entity, edge.right_entity} <= instances
+    }
+    assert pairs == {frozenset({p1, g1}), frozenset({p2, g1}), frozenset({p2, g2})}
+    assert all(isinstance(edge, AlignmentEdge) for edge in result.edges)
+    assert all(edge.left_graph_id != edge.right_graph_id for edge in result.edges)

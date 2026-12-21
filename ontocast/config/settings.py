@@ -2912,7 +2912,8 @@ class FactsValidationConfig(BaseSettings):
             "named here are exempt from UNKNOWN_TERM and "
             "NON_CATALOG_VOCABULARY. When numeric_value and both bounds are "
             "set, a range with equal bounds becomes a single value; the unit "
-            "role also drives the LABEL_ONLY_NUMBER finding."
+            "role also drives the LABEL_ONLY_NUMBER finding. The ontology plan "
+            "ranges a numeric property it gives a unit over value_class."
         ),
     )
     functional_min_single_support: int = Field(

@@ -136,6 +136,7 @@ machine can decide without the model:
 | Near-miss predicate rewrite | A class written as a type that exists nowhere is rewritten to the catalog class with exactly its local name in another namespace: the only one, or among several the one that is a subclass of every other (`class_alias`). A predicate that exists nowhere (not a catalog term, not a real term of a well-known vocabulary) is rewritten to the one catalog property, across the whole catalog, in another namespace with exactly its local name (a slipped prefix, also into a well-known namespace); otherwise, in a namespace the catalog declares terms in, to the one catalog term of its own namespace whose name tokens contain, are contained in, or equal its own. `FACTS_PROPERTY_ALIAS_MIN_RATIO` only breaks ties among such candidates; string similarity alone never triggers a rewrite. A predicate the full catalog declares is never rewritten, even when the unit's snapshot lacks it |
 | Code resolution | A node carrying a code from `FACTS_CODE_PREDICATES` (such as `qudt:ucumCode "d"`) but no link to the coded individual gains that link, when exactly one catalog individual declares the code. The linking property comes from the schema's domain and range, or else from how the graph already links such nodes |
 | Paired object properties | A node (IRI or blank) written on a well-known datatype property that its vocabulary pairs with an object property for the same relation moves to that property: `sosa:hasSimpleResult` becomes `sosa:hasResult`. Records are kind `paired_object_property`. Critic and completion patches get the same repair |
+| Unstated years | A calendar literal (`xsd:date`, `dateTime`, `gYearMonth`, `gYear`) is removed when the unit's text does not state its year: the text must write the year's number in digits more often than the literal's own month and day account for, so `"0008-07-08"` from "July 8" goes and the subject's label keeps the text. Read from digits only, it holds in any language. Records are kind `unstated_year_dropped`. Critic and completion patches get the same repair |
 | Reversed triples | `x p y` becomes `y p x` when `p` has a domain and a class range (`rdfs` or listed with `schema:domainIncludes` / `rangeIncludes`), both ends are typed IRIs, `x` is outside the domain and `y` outside the range as written, and swapped both fit. A listed class contradicts nothing alone; evidence at all four positions is a direction. One end fitting, an untyped end, a type the context does not place, or a symmetric property leaves the triple as written. Records are kind `triple_reversed`. Critic and completion patches get the same repair |
 | Entailed types | A subject of a predicate with an `rdfs:domain`, or an IRI object of one with a class `rdfs:range`, gains that class as `rdf:type` when it has no type or the class specialises one it has. A type that would contradict the asserted ones is not added; that is the domain-violation finding's. An IRI still untyped takes the class a link lists through `schema:domainIncludes` or `schema:rangeIncludes`, when the property lists exactly one class, declares no `rdfs` counterpart, and all of the node's links agree. Critic and completion patches get the same repair |
 | Degenerate bounds | Equal lower and upper bounds become one value, when the quantity fallback vocabulary names `numeric_value`, `lower_bound` and `upper_bound` |
@@ -622,18 +623,32 @@ whole catalog, without a model:
   a parent or side naming a planned term the document never declared is not
   written. Sides are written as `schema:domainIncludes` /
   `schema:rangeIncludes`, a datatype range as `rdfs:range`;
+- a property whose planned range names a datatype (XSD, `rdfs:Literal`, or a
+  schema.org data type such as `schema:Text`, read as its XSD counterpart) is
+  a datatype property over it, whatever kind was proposed
+  (`plan_datatype_kinds`);
+- a datatype property with a numeric range that the plan gives a `unit` (a
+  quantity, not a pure number) is planned as an object property ranging over
+  the `value_class` of `FACTS_QUANTITY_FALLBACK_VOCABULARY`, so its values
+  can carry their unit; with that role empty it stays a datatype property. At
+  reduce the property is typed as the kind its planned range fits
+  (`plan_quantity_properties`);
 - a plan with no term counts as no plan, so units render without one.
 
 Counters: `plan_proposed`, `plan_minted`, `plan_reused`,
-`plan_resolved_to_catalog`, `plan_rejected`, `plan_generic_sides`, `plan_sides_written`,
+`plan_resolved_to_catalog`, `plan_rejected`, `plan_generic_sides`,
+`plan_datatype_kinds`, `plan_quantity_properties`, `plan_sides_written`,
 `plan_parents_written`,
 and `plan_failed` / `plan_empty` when no plan reached the units.
 
 A reused term is never minted, so the facts lane would not see it. Before the
 facts units render, every reused term the facts ontology context does not
 define is added to it: a catalog term with its catalog definition, a
-well-known term declared from the plan entry (its kind, label and the plan's
-definition). This holds for every facts context: the merged document
+well-known term with the plan's label and definition. A well-known property
+is typed by its vocabulary, never by the plan: `owl:DatatypeProperty` or
+`owl:ObjectProperty` when the vocabulary publishes a datatype or a class
+range, otherwise `rdf:Property`, so the literal gate expects neither an IRI
+nor a literal of it. This holds for every facts context: the merged document
 context, and a unit's own when the document wrote no ontology (a plan that
 only reuses terms). Counter: `ctx/admitted_planned_terms`.
 

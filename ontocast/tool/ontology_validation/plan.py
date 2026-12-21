@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import NamedTuple
 
-from rdflib import RDFS, XSD, URIRef
+from rdflib import OWL, RDF, RDFS, XSD, URIRef
 
 from ontocast.onto.identity import OntologyIdentity
 from ontocast.onto.model import (
@@ -31,7 +31,12 @@ from ontocast.onto.property_sides import (
     side_predicates,
 )
 from ontocast.onto.rdfgraph import RDFGraph
-from ontocast.onto.well_known import is_well_known_term, well_known_vocabulary
+from ontocast.onto.well_known import (
+    canonical_iri,
+    is_well_known_term,
+    well_known_vocabulary,
+)
+from ontocast.tool.agg.signatures import NUMERIC_DATATYPES
 from ontocast.tool.facts_validation.terms import _local_name
 from ontocast.tool.ontology_validation.axiom_hygiene import (
     DATATYPE_PRECEDENCE,
@@ -124,6 +129,7 @@ def check_plan(
     catalog_index: CatalogSurfaceIndex,
     prefixes: Mapping[str, str],
     max_terms: int,
+    quantity_value_class: str | None = None,
 ) -> OntologyPlan:
     """Accept, convert to reuse, or refuse each proposal, without a model.
 
@@ -142,6 +148,13 @@ def check_plan(
       the plan mints (a datatype for a datatype property's range); an unknown
       one is dropped and the term kept. A generic upper class is kept and
       counted.
+    - A minted property whose range names a datatype (XSD, ``rdfs:Literal``
+      or a schema.org data type) is a datatype property over it, whatever
+      kind was proposed, and is counted in ``plan.datatype_kinds``.
+    - A minted datatype property with a numeric range and a stated unit is
+      minted as an object property ranging over ``quantity_value_class``: a
+      bare number has no place for its unit. Without that class it stays a
+      datatype property.
 
     Args:
         report: The model's proposals.
@@ -149,6 +162,9 @@ def check_plan(
         catalog_index: Names of every catalog term.
         prefixes: CURIE prefixes the prompt showed, prefix to namespace.
         max_terms: Largest number of accepted entries.
+        quantity_value_class: The IRI of the class of quantity values
+            (``FACTS_QUANTITY_FALLBACK_VOCABULARY`` ``value_class``), or
+            ``None`` when the deployment names none.
 
     Returns:
         The accepted plan, with refusals recorded.
@@ -158,6 +174,7 @@ def check_plan(
     seen_label: set[str] = set()
     parents: list[str | None] = []
     sides: list[tuple[str | None, str | None]] = []
+    units: list[str | None] = []
     for proposal in report.proposals:
         role = term_role(proposal.kind)
         local_key = proposal.local_name.casefold()
@@ -210,6 +227,7 @@ def check_plan(
             )
         parents.append(proposal.parent)
         sides.append((proposal.domain, proposal.range))
+        units.append(proposal.unit)
 
     by_local = {term.local_name.casefold(): term.iri for term in plan.terms}
     plan_iris = {term.iri for term in plan.terms}
@@ -230,7 +248,7 @@ def check_plan(
             term.parent_iri = iri
 
     plan_classes = {term.iri for term in plan.terms if term.kind == "class"}
-    for term, (domain, range_) in zip(plan.terms, sides, strict=True):
+    for term, (domain, range_), unit in zip(plan.terms, sides, units, strict=True):
         if term.decision != "mint" or term.kind == "class":
             continue
         term.domain_iri = _resolve_side(
@@ -241,8 +259,21 @@ def check_plan(
             plan_classes=plan_classes,
             by_local=by_local,
         )
+        datatype = _resolve_datatype(range_, prefixes)
+        if term.kind == "object_property" and datatype is not None:
+            term.kind = "datatype_property"
+            plan.datatype_kinds += 1
         if term.kind == "datatype_property":
-            term.range_iri = _resolve_datatype(range_, prefixes)
+            term.range_iri = datatype
+            if (
+                unit
+                and quantity_value_class is not None
+                and term.range_iri is not None
+                and URIRef(term.range_iri) in NUMERIC_DATATYPES
+            ):
+                term.kind = "object_property"
+                term.range_iri = quantity_value_class
+                plan.quantity_properties += 1
         else:
             term.range_iri = _resolve_side(
                 range_,
@@ -288,11 +319,30 @@ def _resolve_side(
     return iri
 
 
-def _resolve_datatype(reference: str | None, prefixes: Mapping[str, str]) -> str | None:
-    """The datatype a planned datatype-property range names, or ``None``.
+#: schema.org data types, which schema.org models as classes, and the XSD
+#: datatype each one's values are.
+_SCHEMA_DATA_TYPES: dict[str, URIRef] = {
+    f"https://schema.org/{name}": datatype
+    for name, datatype in (
+        ("Text", XSD.string),
+        ("Number", XSD.decimal),
+        ("Integer", XSD.integer),
+        ("Float", XSD.double),
+        ("Boolean", XSD.boolean),
+        ("Date", XSD.date),
+        ("DateTime", XSD.dateTime),
+        ("Time", XSD.time),
+        ("URL", XSD.anyURI),
+    )
+}
 
-    A CURIE or IRI of an XSD datatype (or ``rdfs:Literal``), or a bare XSD
-    local name such as ``string``.
+
+def _resolve_datatype(reference: str | None, prefixes: Mapping[str, str]) -> str | None:
+    """The datatype a planned property range names, or ``None``.
+
+    A CURIE or IRI of an XSD datatype (or ``rdfs:Literal``), a bare XSD local
+    name such as ``string``, or a schema.org data type, read as its XSD
+    counterpart (``schema:Text`` is ``xsd:string``).
     """
     if not reference:
         return None
@@ -300,7 +350,10 @@ def _resolve_datatype(reference: str | None, prefixes: Mapping[str, str]) -> str
     if iri is None:
         bare = URIRef(f"{XSD}{reference.strip()}")
         return str(bare) if bare in DATATYPE_PRECEDENCE else None
-    return iri if is_datatype_iri(iri) else None
+    if is_datatype_iri(iri):
+        return iri
+    schema_type = _SCHEMA_DATA_TYPES.get(canonical_iri(iri))
+    return str(schema_type) if schema_type is not None else None
 
 
 class PlanIndex:
@@ -377,7 +430,8 @@ def apply_plan_axioms(
     The plan resolved them against the whole catalog; a render sees one unit
     and may re-type them. A side is written as the expected class it is
     (``schema:domainIncludes`` / ``schema:rangeIncludes``); a datatype range
-    stays ``rdfs:range``. A minted term matches its plan entry as in
+    stays ``rdfs:range``, and the property is typed as the kind its planned
+    range fits. A minted term matches its plan entry as in
     :class:`PlanIndex` (IRI, else local name). A planned value is written when
     it is known or declared in ``graphs``: a term the plan mints but the
     document never declared would dangle, so the render's value stays. A value
@@ -422,7 +476,27 @@ def apply_plan_axioms(
                 predicates = (*includes_predicates(name), predicates[0])
             if _replace_objects(graphs, subject, predicates, str(value)):
                 sides += 1
+            if name == "range":
+                _set_property_kind(graphs, subject, term.kind)
     return PlanAxiomsWritten(sides=sides, parents=parents)
+
+
+_PROPERTY_KIND = {
+    "object_property": OWL.ObjectProperty,
+    "datatype_property": OWL.DatatypeProperty,
+}
+
+
+def _set_property_kind(graphs: Sequence[RDFGraph], subject: URIRef, kind: str) -> None:
+    """Type ``subject`` as the planned kind of property, the one its range fits."""
+    planned = _PROPERTY_KIND.get(kind)
+    if planned is None:
+        return
+    other = next(t for t in _PROPERTY_KIND.values() if t != planned)
+    for graph in graphs:
+        if (subject, RDF.type, other) in graph:
+            graph.remove((subject, RDF.type, other))
+            graph.add((subject, RDF.type, planned))
 
 
 def plan_candidates(

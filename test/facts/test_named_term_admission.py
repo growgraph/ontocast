@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from rdflib import OWL, RDF, RDFS, Literal, URIRef
+from rdflib import OWL, RDF, RDFS, XSD, Literal, URIRef
 
 from ontocast.onto.enum import OntologyAssemblyMode
 from ontocast.onto.model import OntologyPlan, OntologyPlanTerm
@@ -26,6 +26,7 @@ from ontocast.stategraph.context_resolver import (
     admit_planned_terms,
 )
 from ontocast.tool.ontology_manager import OntologyManager
+from ontocast.tool.validate import partition_object_property_literal_triples
 from test.ontology_helpers import stamped_ontology
 
 pytestmark = pytest.mark.unit
@@ -177,7 +178,8 @@ def test_planned_reuses_are_admitted_from_the_catalog_and_the_plan() -> None:
 
     graph = admitted.snapshot.graph
     node = URIRef(sub_event)
-    assert graph.value(node, RDF.type) == OWL.ObjectProperty
+    # schema.org publishes no range the registry holds: typed as a property only.
+    assert graph.value(node, RDF.type) == RDF.Property
     assert graph.value(node, RDFS.label) == Literal("sub event")
     assert "forms part of it" in str(graph.value(node, RDFS.comment))
     # A catalog term comes with its catalog definition, not the plan's.
@@ -186,6 +188,34 @@ def test_planned_reuses_are_admitted_from_the_catalog_and_the_plan() -> None:
     # Lot was already defined; only the two missing terms are counted.
     assert tracker.counters["ctx/admitted_planned_terms"] == 2
     assert {str(s) for s in ctx.snapshot.graph.subjects()} == {EX + "Lot"}
+
+
+def test_a_well_known_reuse_is_typed_by_its_vocabulary_not_the_plan() -> None:
+    name = "https://schema.org/name"
+    generated = "http://www.w3.org/ns/prov#generatedAtTime"
+    has_unit = "http://qudt.org/schema/qudt/hasUnit"
+    plan = _plan(
+        _reuse(name, "object_property", "name"),
+        _reuse(generated, "object_property", "generated at time"),
+        _reuse(has_unit, "datatype_property", "has unit"),
+    )
+    plan.prefixes["prov"] = "http://www.w3.org/ns/prov#"
+
+    graph = admit_planned_terms(
+        _snapshot_with_lot_only(), plan, _tools(_manager(), set())
+    ).snapshot.graph
+
+    assert set(graph.objects(URIRef(name), RDF.type)) == {RDF.Property}
+    assert set(graph.objects(URIRef(generated), RDF.type)) == {OWL.DatatypeProperty}
+    assert set(graph.objects(URIRef(has_unit), RDF.type)) == {OWL.ObjectProperty}
+
+    facts = RDFGraph()
+    record = URIRef("https://growgraph.dev/facts/record")
+    facts.add((record, URIRef(name), Literal("Textile Workshop")))
+    facts.add((record, URIRef(generated), Literal("2026-10-01", datatype=XSD.date)))
+    clean, rejected = partition_object_property_literal_triples(facts, graph)
+    assert rejected == []
+    assert len(clean) == 2
 
 
 def test_minted_terms_and_a_missing_plan_add_nothing() -> None:
@@ -234,5 +264,5 @@ async def test_a_unit_resolving_its_own_context_admits_the_planned_reuses(
     )
 
     graph = unit_state.ontology_snapshot.graph
-    assert graph.value(URIRef(sub_event), RDF.type) == OWL.ObjectProperty
+    assert graph.value(URIRef(sub_event), RDF.type) == RDF.Property
     assert tracker.counters["ctx/admitted_planned_terms"] == 1

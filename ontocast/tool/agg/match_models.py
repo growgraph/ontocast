@@ -103,11 +103,28 @@ class EntityCluster(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
 
+class AlignmentEdge(BaseModel):
+    """One accepted pair of entities from two graphs, with its score.
+
+    Clusters are the connected components of these edges, so two members of a
+    cluster need not share an edge; the edges say which pairs actually matched.
+    """
+
+    left_graph_id: str
+    left_entity: RdfUriRef
+    right_graph_id: str
+    right_entity: RdfUriRef
+    similarity: float
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+
 class EntityAlignmentResult(BaseModel):
     regime: MatchRegime
     similarity_threshold: float
     entity_count: int
     cluster_count: int
     clusters: list[EntityCluster] = Field(default_factory=list)
+    edges: list[AlignmentEdge] = Field(default_factory=list)
 
     model_config = ConfigDict(arbitrary_types_allowed=True)

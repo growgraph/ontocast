@@ -1270,3 +1270,40 @@ def test_fact_to_fact_candidate_merges_when_symbolically_compatible(
     assert len(population_subjects) == 1
     target = next(iter(population_subjects))
     assert str(target).startswith(doc_iri)
+
+
+def test_two_ontology_terms_are_never_a_merge_candidate(monkeypatch) -> None:
+    """Ontology terms keep their IRIs, so a pair of two is never weighed or refused."""
+    doc_iri = "https://example.org/docs/case-vocabulary-pairs"
+    revision_of = URIRef(f"{PROV}wasRevisionOf")
+    has_venue = URIRef("https://example.org/onto#hasVenue")
+    ttl = f"""
+    @prefix doc: <{doc_iri}/> .
+    @prefix ex: <https://example.org/onto#> .
+    @prefix prov: <{PROV}> .
+    @prefix schema: <{SCHEMA}> .
+    @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+    doc:v2 a ex:Event ; rdfs:label "Workshop v2" ; schema:name "Workshop" ;
+        prov:wasRevisionOf doc:v1 ; ex:hasVenue doc:r22 .
+    doc:v1 a ex:Event ; rdfs:label "Workshop v1" .
+    doc:r22 rdfs:label "R22" .
+    """
+    unit = make_fact_unit("Venue revisions.", 0, doc_iri, ttl)
+    ontology_graph = RDFGraph()
+    ontology_graph.add((has_venue, RDF.type, OWL.ObjectProperty))
+    vocabulary = {RDF.type, RDFS.label, URIRef(f"{SCHEMA}name"), revision_of, has_venue}
+    aggregator = EmbeddingBasedAggregator()
+
+    def force_vocabulary_together(representations):
+        entities = set(representations.keys())
+        others = [[entity] for entity in entities if entity not in vocabulary]
+        return [sorted(vocabulary & entities, key=str), *others], {}
+
+    monkeypatch.setattr(
+        aggregator.clusterer, "cluster_entities", force_vocabulary_together
+    )
+    result = aggregator.aggregate_graphs([unit], ontology_graph=ontology_graph)
+
+    assert result.rejected_merge_count == 0
+    assert result.lexical_near_misses == []
+    assert len(set(result.graph.triples((None, revision_of, None)))) == 1

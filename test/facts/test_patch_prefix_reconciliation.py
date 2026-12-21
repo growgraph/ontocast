@@ -132,6 +132,23 @@ def test_turtle_payload_redeclaring_a_known_prefix_is_corrected() -> None:
     assert f"{OBS}QualifiedQuantityValue" not in objects
 
 
+def test_a_one_line_turtle_payload_redeclaring_a_known_prefix_is_corrected() -> None:
+    """Declarations written inline, as a compact payload carries them, count too."""
+    graph = _graph()
+    payload = (
+        f"@prefix cd: <{CD}> . @prefix qqval: <{OBS}> . "
+        "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . "
+        'cd:red_shift_value a qqval:QualifiedQuantityValue ; rdfs:label "15 meV" .'
+    )
+    compiled = compile_critic_fixes([_add(payload)], graph)
+
+    assert compiled.update is not None
+    objects = {str(obj) for _, _, obj in _inserted(compiled.update)}
+    assert f"{QQVAL}QualifiedQuantityValue" in objects
+    assert f"{OBS}QualifiedQuantityValue" not in objects
+    assert "15 meV" in objects
+
+
 def test_known_prefix_map_overrides_a_conflicting_jsonld_context() -> None:
     """The render path applies the same rule through ``set_known_prefixes``."""
     RDFGraph.set_known_prefixes({"qqval": QQVAL, "cd": CD})

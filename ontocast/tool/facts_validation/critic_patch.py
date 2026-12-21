@@ -192,10 +192,10 @@ def _prefix_header(graph: Graph) -> str:
     return "\n".join(lines) + "\n" if lines else ""
 
 
-#: A Turtle prefix declaration, in either syntax rdflib accepts.
+#: A Turtle prefix declaration, in either syntax rdflib accepts, anywhere in a
+#: payload: a compact payload puts several on one line before its statements.
 _TURTLE_PREFIX_DECL = re.compile(
-    r"^[ \t]*(?:@prefix|(?i:PREFIX))[ \t]+([A-Za-z][\w.-]*)?:[ \t]*<([^>]*)>[ \t]*\.?[ \t]*$",
-    re.M,
+    r"(?<![^\s.])(?:@prefix|(?i:PREFIX))\s+([A-Za-z][\w.-]*)?:\s*<([^>]*)>\s*\.?"
 )
 
 
