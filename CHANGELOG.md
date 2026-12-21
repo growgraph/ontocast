@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-21
+
 ### Added
 
 - An entity alignment (`POST /match/entities`, `EntityAligner.align_graphs`) also returns its `edges`: the pairs that matched, with their similarity.
